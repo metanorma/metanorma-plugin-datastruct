@@ -7,7 +7,7 @@ eval_gemfile("Gemfile.devel") if File.exist?("Gemfile.devel")
 
 gem "canon"
 gem "metanorma", github: "metanorma/metanorma", branch: "main"
-gem "metanorma-standoc", github: "metanorma/metanorma-standoc", branch: "main"
+gem "metanorma-standoc", "~> 3.5.42"
 gem "rake", "~> 13"
 gem "rspec"
 gem "rubocop"
