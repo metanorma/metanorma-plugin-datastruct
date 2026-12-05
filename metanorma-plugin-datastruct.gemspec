@@ -27,7 +27,7 @@ Gem::Specification.new do |spec|
 
   spec.add_dependency "asciidoctor", "~> 2.0.0"
   spec.add_dependency "isodoc"
-  spec.add_dependency "liquid", ">= 4"
+  spec.add_dependency "liquid", "~> 5.14"
   spec.add_dependency "ostruct"
   spec.metadata["rubygems_mfa_required"] = "true"
 end
