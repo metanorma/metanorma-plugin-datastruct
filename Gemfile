@@ -6,8 +6,9 @@ gemspec
 eval_gemfile("Gemfile.devel") if File.exist?("Gemfile.devel")
 
 gem "canon"
-gem "metanorma", github: "metanorma/metanorma", branch: "main"
-gem "metanorma-standoc", "~> 3.5.42"
+# The consolidated gem carries metanorma-standoc's body; the released
+# line is consumed here so the plugin tests the contract users get.
+gem "metanorma"
 gem "rake", "~> 13"
 gem "rspec"
 gem "rubocop"
