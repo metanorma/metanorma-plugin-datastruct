@@ -24,7 +24,7 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   spec.add_dependency "asciidoctor", "~> 2.0.0"
-  spec.add_dependency "isodoc"
+  spec.add_dependency "metanorma", "~> 3.0.1"
   spec.add_dependency "liquid", "~> 5.14"
   spec.metadata["rubygems_mfa_required"] = "true"
 end
