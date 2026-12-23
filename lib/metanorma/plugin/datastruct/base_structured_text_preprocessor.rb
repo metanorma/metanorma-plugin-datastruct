@@ -26,6 +26,10 @@ module Metanorma
           "data2text" => "yaml",
         }.freeze
 
+        # Per-Ractor storage key of the plugin's Liquid environment.
+        LIQUID_ENVIRONMENT_KEY =
+          :metanorma_plugin_datastruct_liquid_environment
+
         def initialize(config = {})
           super
           register_liquid_extensions
@@ -45,8 +49,17 @@ module Metanorma
 
         private
 
+        # The plugin's Liquid environment is per Ractor (shared across the
+        # Ractor's fibers): metanorma compiles documents in non-main Ractors,
+        # and registering the tags and filters on the process-global
+        # Liquid::Environment.default writes class-level state a worker
+        # Ractor may not touch (metanorma-plugin-datastruct#96).
+        def liquid_environment
+          Ractor.current[LIQUID_ENVIRONMENT_KEY] ||= Liquid::Environment.new
+        end
+
         def register_liquid_extensions
-          env = Liquid::Environment.default
+          env = liquid_environment
           env.register_tag("keyiterator", Liquid::CustomBlocks::KeyIterator)
           env.register_tag("with_yaml_nested_context",
                            Liquid::CustomBlocks::WithYamlNestedContext)
@@ -155,7 +168,9 @@ module Metanorma
 
         def render_liquid_string(template_string:, context_items:,
                                  context_name:, document:)
-          liquid_template = Liquid::Template.parse(template_string)
+          liquid_template = Liquid::Template.parse(
+            template_string, environment: liquid_environment,
+          )
           liquid_template.registers[:file_system] =
             ::Liquid::LocalFileSystem.new(relative_file_path(document, ""))
           rendered_string = liquid_template
