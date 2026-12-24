@@ -4,10 +4,6 @@ require "set"
 require "liquid"
 require "asciidoctor"
 require "asciidoctor/reader"
-require "liquid/custom_blocks/key_iterator"
-require "liquid/custom_blocks/with_yaml_nested_context"
-require "liquid/custom_blocks/with_json_nested_context"
-require "liquid/custom_filters/values"
 require_relative "path_resolver"
 require_relative "source_extractor"
 
@@ -26,13 +22,9 @@ module Metanorma
           "data2text" => "yaml",
         }.freeze
 
-        # Per-Ractor storage key of the plugin's Liquid environment.
-        LIQUID_ENVIRONMENT_KEY =
-          :metanorma_plugin_datastruct_liquid_environment
-
         def initialize(config = {})
           super
-          register_liquid_extensions
+          liquid_environment
         end
 
         def process(document, reader)
@@ -49,23 +41,13 @@ module Metanorma
 
         private
 
-        # The plugin's Liquid environment is per Ractor (shared across the
-        # Ractor's fibers): metanorma compiles documents in non-main Ractors,
-        # and registering the tags and filters on the process-global
-        # Liquid::Environment.default writes class-level state a worker
-        # Ractor may not touch (metanorma-plugin-datastruct#96).
+        # The plugin's Liquid environment is per Ractor: metanorma compiles
+        # documents in non-main Ractors, where Liquid's process-global
+        # registration surfaces are closed. LiquidEnvironment owns the tags,
+        # the filters and the reason the filter set is built at load time
+        # (metanorma-plugin-datastruct#96, #98).
         def liquid_environment
-          Ractor.current[LIQUID_ENVIRONMENT_KEY] ||= Liquid::Environment.new
-        end
-
-        def register_liquid_extensions
-          env = liquid_environment
-          env.register_tag("keyiterator", Liquid::CustomBlocks::KeyIterator)
-          env.register_tag("with_yaml_nested_context",
-                           Liquid::CustomBlocks::WithYamlNestedContext)
-          env.register_tag("with_json_nested_context",
-                           Liquid::CustomBlocks::WithJsonNestedContext)
-          env.register_filter(Liquid::CustomFilters)
+          LiquidEnvironment.current
         end
 
         def processed_lines(document, input_lines)

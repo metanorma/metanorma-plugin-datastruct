@@ -46,6 +46,16 @@ RSpec.describe "Ractor conformance" do
       "pre.process(document, reader).readlines.inspect"
   end
 
+  # The same call in the suite process's main Ractor, for asserting that a
+  # worker renders what the main Ractor renders.
+  def main_ractor_result(lines, preprocessor)
+    document = Asciidoctor::Document.new
+    document.attributes["docfile"] = "test.adoc"
+    reader = Asciidoctor::Reader.new(lines)
+    Metanorma::Plugin::Datastruct.const_get(preprocessor)
+      .new.process(document, reader).readlines
+  end
+
   it "renders a yaml2text block in a non-main Ractor" do
     Dir.mktmpdir do |dir|
       yaml = File.join(dir, "data.yaml")
@@ -81,6 +91,52 @@ RSpec.describe "Ractor conformance" do
       result = in_child_ractor(lines, process_body("Json2TextPreprocessor"))
 
       expect(result).to eq('["=== spaghetti", "", "wheat noodles"]')
+    end
+  end
+
+  it "renders a data2text block in a non-main Ractor" do
+    Dir.mktmpdir do |dir|
+      yaml = File.join(dir, "data.yaml")
+      File.write(yaml, "name: spaghetti\ndesc: wheat noodles\n")
+      lines = [
+        "[data2text,#{yaml},data]",
+        "----",
+        "=== {data.name}",
+        "",
+        "{data.desc}",
+        "----",
+      ]
+
+      result = in_child_ractor(lines, process_body("Data2TextPreprocessor"))
+
+      expect(result).to eq('["=== spaghetti", "", "wheat noodles"]')
+    end
+  end
+
+  it "resolves a nested context block in a non-main Ractor" do
+    Dir.mktmpdir do |dir|
+      outer = File.join(dir, "outer.yaml")
+      File.write(outer, "name: spaghetti\n")
+      inner = File.join(dir, "inner.yaml")
+      File.write(inner, "desc: wheat noodles\n")
+      lines = [
+        "[yaml2text,#{outer},data]",
+        "----",
+        "=== {data.name}",
+        "",
+        "[yaml2text,#{inner},nested]",
+        "--",
+        "{nested.desc}",
+        "--",
+        "----",
+      ]
+
+      result = in_child_ractor(lines, process_body("Yaml2TextPreprocessor"))
+
+      # Same lines the main Ractor renders, tag-expansion whitespace included.
+      expect(result).to eq(main_ractor_result(
+        lines, "Yaml2TextPreprocessor"
+      ).inspect)
     end
   end
 

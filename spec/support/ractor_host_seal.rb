@@ -18,6 +18,7 @@ module RactorHostSeal
   module_function
 
   def install!
+    install_context!
     seal_constants!(::Asciidoctor)
     seal_constants!(::Liquid)
     seal_safe_mode!
@@ -25,6 +26,16 @@ module RactorHostSeal
     seal_converter_factory!
     seal_extension_groups!
     seal_liquid!
+  end
+
+  # Metanorma::Context (lib/metanorma/context.rb on metanorma's Ractor branch)
+  # is the per-Ractor home for mutable state; the host's worker-side
+  # Liquid::Environment.default is memoised in it. 3.6.14 does not ship the
+  # class, so provide the same surface for the child process.
+  def install_context!
+    return if defined?(::Metanorma::Context)
+
+    require File.expand_path("metanorma/ractor_context_stub", __dir__)
   end
 
   # A worker Ractor may only read shareable constants: deep-freeze the
@@ -118,13 +129,18 @@ module RactorHostSeal
 
   # Liquid::Environment and Liquid::StrainerTemplate build paths write class
   # ivars, which only the main Ractor may do: pre-build the worker strainer
-  # template class here with the filters a worker registers already included
-  # (register_filter's add_filter early-returns on an included filter), then
-  # give every worker its own Environment over that class.
+  # template class here and give every worker its own Environment over that
+  # class.
+  #
+  # The filter set mirrors the host seal exactly: Liquid::StandardFilters plus
+  # the isodoc i18n filters, and nothing else. The host cannot know which
+  # filters a plugin registers, so including a plugin's filters here would
+  # make the conformance spec pass while the plugin still fails in a real
+  # worker (metanorma-plugin-datastruct#98).
   def seal_liquid!
     klass = Class.new(::Liquid::StrainerTemplate)
-    filters = [::Liquid::StandardFilters,
-               ::Liquid::CustomFilters]
+    filters = [::Liquid::StandardFilters]
+    filters << ::IsoDoc::I18n::Liquid if defined?(::IsoDoc::I18n::Liquid)
     filters.each { |filter| klass.include(filter) }
     method_names = filters.each_with_object(::Set.new) do |filter, acc|
       acc.merge(filter.public_instance_methods.map(&:to_s))
@@ -143,13 +159,15 @@ module RactorHostSeal
     @liquid_strainer_class
   end
 
-  # Worker-side Liquid::Environment.default and Environment.new.
+  # Worker-side Liquid::Environment.default and Environment.new, served from
+  # Metanorma::Context exactly as the host seal serves them.
   module LiquidEnvironmentSeal
     def default
       return super if Ractor.current == Ractor.main
 
-      Thread.current[:metanorma_liquid_environment] ||=
+      ::Metanorma::Context.current.fetch(:metanorma_liquid_environment) do
         RactorHostSeal.build_liquid_environment
+      end
     end
 
     def initialize
