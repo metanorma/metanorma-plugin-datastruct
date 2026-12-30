@@ -19,6 +19,7 @@ module RactorHostSeal
 
   def install!
     install_context!
+    resolve_plugin_autoloads!
     seal_constants!(::Asciidoctor)
     seal_constants!(::Liquid)
     seal_safe_mode!
@@ -26,6 +27,32 @@ module RactorHostSeal
     seal_converter_factory!
     seal_extension_groups!
     seal_liquid!
+  end
+
+  # The host resolves every plugin namespace's autoloads in main before
+  # sealing processor configs (Metanorma::Compile::RactorSeal), so a
+  # processor class named by an extension group is loaded here and its
+  # config frozen. Mirror that for the plugin under test: its legacy
+  # Asciidoctor adapters autoload and must be loaded before the seal.
+  def resolve_plugin_autoloads!
+    return unless defined?(::Metanorma::Plugin)
+
+    queue = [::Metanorma::Plugin]
+    seen = {}
+    until queue.empty?
+      mod = queue.shift
+      next if seen[mod]
+
+      seen[mod] = true
+      mod.constants(false).each do |name|
+        value = mod.const_get(name, false)
+        if value.is_a?(Module) && value.name&.start_with?("Metanorma::Plugin::")
+          queue << value
+        end
+      rescue NameError, LoadError
+        nil
+      end
+    end
   end
 
   # Metanorma::Context (lib/metanorma/context.rb on metanorma's Ractor branch)

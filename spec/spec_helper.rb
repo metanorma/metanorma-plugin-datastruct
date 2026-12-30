@@ -25,6 +25,7 @@ RSpec.configure do |config|
     original_groups = Asciidoctor::Extensions.groups.dup
     begin
       Asciidoctor::Extensions.register do
+        preprocessor Metanorma::Plugin::Datastruct::Data2TextPreprocessor
         preprocessor Metanorma::Plugin::Datastruct::Json2TextPreprocessor
         preprocessor Metanorma::Plugin::Datastruct::Yaml2TextPreprocessor
       end
