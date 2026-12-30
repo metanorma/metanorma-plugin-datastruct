@@ -43,8 +43,8 @@ RSpec.describe Metanorma::Plugin::Datastruct::Model::Document do
     expect(document.system_path("data.yaml",
                                 File.dirname(document.attributes["docfile"])))
       .to eq(File.join(@dir, "nested", "data.yaml"))
-    expect(document.system_path("/abs/data.yaml"))
-      .to eq("/abs/data.yaml")
+    absolute = File.join(@dir, "data.yaml")
+    expect(document.system_path(absolute)).to eq(absolute)
   end
 
   it "provides a logger that warns" do

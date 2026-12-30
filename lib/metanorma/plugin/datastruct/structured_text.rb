@@ -23,8 +23,6 @@ module Metanorma
         include Content
         include PathResolver
 
-        BLOCK_START_REGEXP = /\{(.+?)\.\*,(.+),(.+)\}/.freeze
-        BLOCK_END_REGEXP = /\A\{[A-Z]+\}\z/.freeze
         LOAD_FILE_FILTER_REGEXP = /\|\s*load_file\s*(?=[}%])/.freeze
         NESTED_CONTEXT_SUFFIX = {
           "yaml2text" => "yaml",
@@ -209,15 +207,224 @@ module Metanorma
         end
 
         def transform_line_liquid(line)
-          line = line.gsub(BLOCK_START_REGEXP, '{% keyiterator \1, \2 %}') if line.match?(BLOCK_START_REGEXP)
-          line = line.gsub(BLOCK_END_REGEXP, "{% endkeyiterator %}") if line.strip.match?(BLOCK_END_REGEXP)
-          line
-            .gsub(/(?<!{){(?!%)([^{}]+)(?<!%)}(?!})/, '{{\1}}')
-            .gsub(/[a-z.]+\#/, "index")
-            .gsub(/{{(.+)\s+\+\s+(\d+)\s*?}}/, '{{ \1 | plus: \2 }}')
-            .gsub(/{{(.+)\s+-\s+(\d+)\s*?}}/, '{{ \1 | minus: \2 }}')
-            .gsub(/{{(.+)\.values(.*?)}}/,
-                  '{% assign custom_value = \1 | values %}{{custom_value\2}}')
+          transformed = replace_block_starts(line)
+          transformed = replace_block_end(transformed)
+          transformed = double_single_braces(transformed)
+          transformed = replace_index_shorthand(transformed)
+          transformed = apply_operator(transformed, "+", "plus")
+          transformed = apply_operator(transformed, "-", "minus")
+          apply_values_transform(transformed)
+        end
+
+        # `{data.items.*,item,EOF}` -> `{% keyiterator data.items, item %}`
+        def replace_block_starts(line)
+          out = +""
+          index = 0
+          while index < line.length
+            replacement = block_start_replacement(line, index)
+            if replacement
+              out << replacement[0]
+              index = replacement[1]
+            else
+              out << line[index]
+              index += 1
+            end
+          end
+          out
+        end
+
+        def block_start_replacement(line, open)
+          return nil unless line[open] == "{"
+
+          close = line.index("}", open + 1)
+          return nil unless close
+
+          tag = block_start_tag(line[(open + 1)...close])
+          tag && [tag, close + 1]
+        end
+
+        def block_start_tag(inner)
+          marker = inner.index(".*,")
+          return nil unless marker && marker.positive?
+
+          rest = inner[(marker + 3)..].to_s
+          comma = rest.index(",")
+          return nil unless comma && comma.positive? && comma < rest.length - 1
+
+          "{% keyiterator #{inner[0...marker]}, #{rest[0...comma]} %}"
+        end
+
+        # A line holding only an upper-case block end marker: `{END}`.
+        def replace_block_end(line)
+          return line unless upper_brace_marker?(line)
+
+          "{% endkeyiterator %}"
+        end
+
+        def upper_brace_marker?(line)
+          return false unless line.start_with?("{") && line.end_with?("}")
+
+          inner = line[1...-1]
+          !inner.empty? &&
+            inner.each_char.all? { |char| char >= "A" && char <= "Z" }
+        end
+
+        # `{name}` -> `{{name}}`, leaving `{{...}}` and `{%...%}` alone.
+        def double_single_braces(line)
+          out = +""
+          index = 0
+          while index < line.length
+            close = single_brace_close(line, index)
+            if close
+              out << "{{" << line[(index + 1)...close] << "}}"
+              index = close + 1
+            else
+              out << line[index]
+              index += 1
+            end
+          end
+          out
+        end
+
+        def single_brace_close(line, open)
+          return nil unless line[open] == "{"
+          return nil if open.positive? && line[open - 1] == "{"
+          return nil if line[open + 1] == "%"
+
+          close = open + 1
+          while close < line.length
+            char = line[close]
+            return nil if char == "{"
+            if char == "}"
+              return nil if close == open + 1
+              return nil if line[close - 1] == "%"
+              return nil if line[close + 1] == "}"
+
+              return close
+            end
+            close += 1
+          end
+          nil
+        end
+
+        # `data.items#` -> `index`
+        def replace_index_shorthand(line)
+          out = +""
+          index = 0
+          while index < line.length
+            unless shorthand_char?(line[index])
+              out << line[index]
+              index += 1
+              next
+            end
+
+            finish = index
+            finish += 1 while finish < line.length &&
+              shorthand_char?(line[finish])
+            if finish < line.length && line[finish] == "#"
+              out << "index"
+              index = finish + 1
+            else
+              out << line[index...finish]
+              index = finish
+            end
+          end
+          out
+        end
+
+        def shorthand_char?(char)
+          (char >= "a" && char <= "z") || char == "."
+        end
+
+        def apply_operator(line, operator, filter)
+          transform_double_braces(line) do |inner|
+            converted = operator_expression(inner, operator, filter)
+            converted ? " #{converted} " : inner
+          end
+        end
+
+        def operator_expression(inner, operator, filter)
+          trimmed = inner.rstrip
+          digits_start = trailing_digits_start(trimmed)
+          return nil unless digits_start
+
+          prefix = trimmed[0...digits_start]
+          return nil if prefix.empty? || prefix[-1].strip != ""
+
+          head = prefix.rstrip
+          return nil unless head.end_with?(operator)
+
+          before_operator = head[0...-1]
+          return nil if before_operator.empty? || before_operator[-1].strip != ""
+
+          expression = before_operator[0...-1]
+          return nil if expression.empty?
+
+          "#{expression} | #{filter}: #{trimmed[digits_start..]}"
+        end
+
+        def trailing_digits_start(text)
+          start = text.length
+          start -= 1 while start.positive? && digit?(text[start - 1])
+          start == text.length ? nil : start
+        end
+
+        def digit?(char)
+          char >= "0" && char <= "9"
+        end
+
+        def transform_double_braces(line)
+          out = +""
+          index = 0
+          while index < line.length
+            if line[index, 2] == "{{"
+              close = line.index("}}", index + 2)
+              if close
+                out << "{{" << yield(line[(index + 2)...close]) << "}}"
+                index = close + 2
+                next
+              end
+            end
+            out << line[index]
+            index += 1
+          end
+          out
+        end
+
+        # `{{data.items.values[1]}}` ->
+        # `{% assign custom_value = data.items | values %}{{custom_value[1]}}`
+        def apply_values_transform(line)
+          out = +""
+          index = 0
+          while index < line.length
+            converted = values_replacement(line, index)
+            if converted
+              out << converted[0]
+              index = converted[1]
+            else
+              out << line[index]
+              index += 1
+            end
+          end
+          out
+        end
+
+        def values_replacement(line, open)
+          return nil unless line[open, 2] == "{{"
+
+          close = line.index("}}", open + 2)
+          return nil unless close
+
+          tag = values_tag(line[(open + 2)...close])
+          tag && [tag, close + 2]
+        end
+
+        def values_tag(inner)
+          marker = inner.rindex(".values")
+          return nil unless marker && marker.positive?
+
+          "{% assign custom_value = #{inner[0...marker]} | values %}" \
+            "{{custom_value#{inner[(marker + 7)..]}}}"
         end
 
         def parse_context_block(context_lines:, contexts:,
