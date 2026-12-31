@@ -11,20 +11,28 @@ require "liquid/custom_filters/replace_regex"
 module Metanorma
   module Plugin
     module Datastruct
-      # The plugin's Liquid environment: one per Ractor.
+      # The plugin's Liquid environment, built once in the main Ractor and
+      # published as shareable read-only content.
       #
-      # metanorma compiles documents in non-main Ractors, and in a worker both
-      # of Liquid's registration surfaces are closed. The host hands a worker
-      # an Environment whose strainer template is already sealed — its
-      # {Liquid::StrainerTemplate#filter_methods} Set is frozen — so
-      # {Liquid::Environment#register_filter} raises FrozenError there; and a
-      # worker may not build a subclass of {Liquid::StrainerTemplate} either,
-      # because its inherited hook writes a class ivar. So the filter set is
-      # built once at load time, in the main Ractor, and every Ractor composes
-      # its own environment over it.
+      # Liquid::Environment.new can only run in the main Ractor: it
+      # materializes a strainer class per environment, and
+      # Liquid::StrainerTemplate.inherited sets an instance variable on that
+      # class - Ruby forbids setting a class's instance variables from a
+      # non-main Ractor, even for a class the worker itself just created
+      # (Ractor::IsolationError). The environment a worker renders with
+      # therefore cannot be built there: the main Ractor builds it,
+      # Ractor.make_shareable seals it, and every Ractor reads {ENVIRONMENT}.
+      #
+      # Nothing on the plugin's render path mutates the sealed environment:
+      # it registers no per-render filters, so Liquid's strainer-template
+      # class cache (#create_strainer) is never written.
       class LiquidEnvironment
-        # Per-Ractor storage key of this plugin's environment.
-        KEY = :metanorma_plugin_datastruct_liquid_environment
+        # Liquid's identity exception renderer. Liquid's own is a lambda
+        # defined inside Environment#initialize, whose +self+ is the
+        # environment being sealed - a self-referential proc, which
+        # make_shareable rejects. This one's self is this class, so sealing
+        # the environment seals it.
+        IDENTITY_RENDERER = ->(exception) { exception }
 
         # The tags the plugin's templates are written in.
         TAGS = {
@@ -41,9 +49,9 @@ module Metanorma
           ::Liquid::CustomFilters,
         ].freeze
 
-        # The invokable filter method names of {FILTERS}, computed here because
-        # a worker can neither read the class ivar Liquid would build nor add
-        # a filter to it.
+        # The invokable filter method names of {FILTERS}, computed here
+        # because a worker can neither read the class ivar Liquid would build
+        # nor add a filter to it.
         FILTER_METHOD_NAMES = FILTERS.each_with_object(::Set.new) do |f, acc|
           acc.merge(f.public_instance_methods.map(&:to_s))
         end.freeze
@@ -64,25 +72,26 @@ module Metanorma
         end
         private_class_method :build_strainer_template
 
-        # The strainer template every Ractor's environment renders through.
+        # The strainer template every environment renders through.
         # Complete before any worker spawns; {Liquid::Environment#register_filter}
         # must never be called on it.
         STRAINER_TEMPLATE = build_strainer_template
 
-        class << self
-          # The environment of the current Ractor, built on first use.
-          def current
-            Ractor.current[KEY] ||= build
-          end
-
-          # Registers the plugin's tags and hands the environment the
-          # load-time filter set. Registering a tag only writes this Ractor's
-          # own environment, so it is safe where a worker runs.
-          def build
-            environment = ::Liquid::Environment.new
+        # The environment every Ractor renders with: the plugin's custom tags
+        # and filters, registered before the seal.
+        ENVIRONMENT = Ractor.make_shareable(
+          ::Liquid::Environment.new.tap do |environment|
             TAGS.each { |name, tag| environment.register_tag(name, tag) }
             environment.strainer_template = STRAINER_TEMPLATE
-            environment
+            environment.exception_renderer = IDENTITY_RENDERER
+          end,
+        )
+        private_constant :IDENTITY_RENDERER
+
+        class << self
+          # The sealed Liquid environment, shared read-only with every Ractor.
+          def current
+            ENVIRONMENT
           end
         end
       end

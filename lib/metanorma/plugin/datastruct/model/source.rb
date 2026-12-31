@@ -9,9 +9,8 @@ module Metanorma
       module Model
         # Source-text preprocessing for the model front end: the plugin's
         # structured-text directives expanded before Ceradoc parses the
-        # AsciiDoc source. The three block names run in their legacy
-        # registration order; each pass is a no-op on text without its
-        # directive.
+        # AsciiDoc source. The three block names run in their registration
+        # order; each pass is a no-op on text without its directive.
         class Source
           BLOCK_NAMES = %w[json2text yaml2text data2text].freeze
 

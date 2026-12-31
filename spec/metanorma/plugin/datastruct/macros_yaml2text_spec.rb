@@ -1,7 +1,6 @@
 require "spec_helper"
-require "metanorma/plugin/datastruct/yaml2_text_preprocessor"
 
-RSpec.describe Metanorma::Plugin::Datastruct::Yaml2TextPreprocessor do
+RSpec.describe Metanorma::Plugin::Datastruct::Model::Source do
   it_behaves_like "structured data 2 text preprocessor" do
     let(:extension) { "yaml" }
     def transform_to_type(data)

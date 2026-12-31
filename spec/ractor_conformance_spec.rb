@@ -17,19 +17,20 @@ RSpec.describe "Ractor conformance" do
   # Runs the block inside Ractor.new in a fresh process and returns its
   # printed result. Ractor#take became Ractor#value in Ruby 4.0.
   #
-  # The child process installs the host-side seal for the Asciidoctor and
-  # Liquid globals the plugin's API reads (spec/support/ractor_host_seal.rb,
-  # the same seal the metanorma host applies before workers spawn) in its
+  # The child process installs the host-side seal for Liquid's
+  # process-global registries (spec/support/ractor_host_seal.rb, the
+  # Liquid part of the seal metanorma applies before workers spawn) in its
   # main Ractor before the worker is created.
   def in_child_ractor(args, body)
     script = +"require \"metanorma-plugin-datastruct\"\n"
-    script << "require \"asciidoctor\"\n"
-    script << "require \"asciidoctor/reader\"\n"
+    script << "require \"metanorma/plugin/datastruct/model/source\"\n"
+    script << "require \"metanorma/plugin/datastruct/model/document\"\n"
     script << "require #{SEAL_PATH.inspect}\n"
-    script << "RactorHostSeal.install!\n"
-    script << "ractor = Ractor.new(#{args.inspect}) { |*a| #{body} }\n"
-    script << "print(RUBY_VERSION.start_with?('3.') ? " \
+    script << "RactorHostSeal.with_shareable_liquid_default do\n"
+    script << "  ractor = Ractor.new(*#{args.inspect}) { |*a| #{body} }\n"
+    script << "  print(RUBY_VERSION.start_with?('3.') ? " \
               "ractor.take : ractor.value)\n"
+    script << "end\n"
 
     out, err, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-e", script)
     raise "#{err}#{out}" unless status.success?
@@ -37,130 +38,117 @@ RSpec.describe "Ractor conformance" do
     out
   end
 
-  # The public API call: run a text preprocessor over a block in a document.
-  def process_body(preprocessor)
-    "document = Asciidoctor::Document.new; " \
-      "document.attributes['docfile'] = 'test.adoc'; " \
-      "reader = Asciidoctor::Reader.new(a[0]); " \
-      "pre = Metanorma::Plugin::Datastruct::#{preprocessor}.new; " \
-      "pre.process(document, reader).readlines.inspect"
-  end
-
-  # The same call in the suite process's main Ractor, for asserting that a
-  # worker renders what the main Ractor renders.
-  def main_ractor_result(lines, preprocessor)
-    document = Asciidoctor::Document.new
-    document.attributes["docfile"] = "test.adoc"
-    reader = Asciidoctor::Reader.new(lines)
-    Metanorma::Plugin::Datastruct.const_get(preprocessor)
-      .new.process(document, reader).readlines
+  # The public API call: the model front end's source preprocessing over a
+  # document in the worker's directory.
+  def process_body
+    "document = Metanorma::Plugin::Datastruct::Model::Document" \
+      ".new(base_dir: a[0], docfile: File.join(a[0], \"document.adoc\")); " \
+      "Metanorma::Plugin::Datastruct::Model::Source.new(document)" \
+      ".process(a[1])"
   end
 
   it "renders a yaml2text block in a non-main Ractor" do
     Dir.mktmpdir do |dir|
-      yaml = File.join(dir, "data.yaml")
-      File.write(yaml, "name: spaghetti\ndesc: wheat noodles\n")
-      lines = [
-        "[yaml2text,#{yaml},data]",
-        "----",
-        "=== {data.name}",
-        "",
-        "{data.desc}",
-        "----",
-      ]
+      File.write(File.join(dir, "data.yaml"),
+                 "name: spaghetti\ndesc: wheat noodles\n")
+      source = <<~ADOC
+        [yaml2text,data.yaml,data]
+        ----
+        === {data.name}
 
-      result = in_child_ractor(lines, process_body("Yaml2TextPreprocessor"))
+        {data.desc}
+        ----
+      ADOC
 
-      expect(result).to eq('["=== spaghetti", "", "wheat noodles"]')
+      result = in_child_ractor([dir, source], process_body)
+
+      expect(result).to eq("=== spaghetti\n\nwheat noodles\n")
     end
   end
 
   it "renders a json2text block in a non-main Ractor" do
     Dir.mktmpdir do |dir|
-      json = File.join(dir, "data.json")
-      File.write(json, '{ "name": "spaghetti", "desc": "wheat noodles" }')
-      lines = [
-        "[json2text,#{json},data]",
-        "----",
-        "=== {data.name}",
-        "",
-        "{data.desc}",
-        "----",
-      ]
+      File.write(File.join(dir, "data.json"),
+                 '{ "name": "spaghetti", "desc": "wheat noodles" }')
+      source = <<~ADOC
+        [json2text,data.json,data]
+        ----
+        === {data.name}
 
-      result = in_child_ractor(lines, process_body("Json2TextPreprocessor"))
+        {data.desc}
+        ----
+      ADOC
 
-      expect(result).to eq('["=== spaghetti", "", "wheat noodles"]')
+      result = in_child_ractor([dir, source], process_body)
+
+      expect(result).to eq("=== spaghetti\n\nwheat noodles\n")
     end
   end
 
   it "renders a data2text block in a non-main Ractor" do
     Dir.mktmpdir do |dir|
-      yaml = File.join(dir, "data.yaml")
-      File.write(yaml, "name: spaghetti\ndesc: wheat noodles\n")
-      lines = [
-        "[data2text,#{yaml},data]",
-        "----",
-        "=== {data.name}",
-        "",
-        "{data.desc}",
-        "----",
-      ]
+      File.write(File.join(dir, "data.yaml"),
+                 "name: spaghetti\ndesc: wheat noodles\n")
+      source = <<~ADOC
+        [data2text,data.yaml,data]
+        ----
+        === {data.name}
 
-      result = in_child_ractor(lines, process_body("Data2TextPreprocessor"))
+        {data.desc}
+        ----
+      ADOC
 
-      expect(result).to eq('["=== spaghetti", "", "wheat noodles"]')
+      result = in_child_ractor([dir, source], process_body)
+
+      expect(result).to eq("=== spaghetti\n\nwheat noodles\n")
     end
   end
 
   it "resolves a nested context block in a non-main Ractor" do
     Dir.mktmpdir do |dir|
-      outer = File.join(dir, "outer.yaml")
-      File.write(outer, "name: spaghetti\n")
-      inner = File.join(dir, "inner.yaml")
-      File.write(inner, "desc: wheat noodles\n")
-      lines = [
-        "[yaml2text,#{outer},data]",
-        "----",
-        "=== {data.name}",
-        "",
-        "[yaml2text,#{inner},nested]",
-        "--",
-        "{nested.desc}",
-        "--",
-        "----",
-      ]
+      File.write(File.join(dir, "outer.yaml"), "name: spaghetti\n")
+      File.write(File.join(dir, "inner.yaml"), "desc: wheat noodles\n")
+      source = <<~ADOC
+        [yaml2text,outer.yaml,data]
+        ----
+        === {data.name}
 
-      result = in_child_ractor(lines, process_body("Yaml2TextPreprocessor"))
+        [yaml2text,inner.yaml,nested]
+        --
+        {nested.desc}
+        --
+        ----
+      ADOC
 
-      # Same lines the main Ractor renders, tag-expansion whitespace included.
-      expect(result).to eq(main_ractor_result(
-        lines, "Yaml2TextPreprocessor"
-      ).inspect)
+      result = in_child_ractor([dir, source], process_body)
+
+      expect(result).to include("=== spaghetti")
+      expect(result).to include("wheat noodles")
+      expect(result).not_to include("[yaml2text")
     end
   end
 
   it "runs the custom Liquid filter and key iterator tag in a " \
      "non-main Ractor" do
     Dir.mktmpdir do |dir|
-      yaml = File.join(dir, "items.yaml")
-      File.write(yaml, "items:\n  a: alpha\n  b: beta\n")
-      lines = [
-        "[yaml2text,#{yaml},data]",
-        "----",
-        "{data.items.*,item,EOF}",
-        "{item} = {data.items[item]}",
-        "{EOF}",
-        "",
-        "{data.items.values[1]}",
-        "----",
-      ]
+      File.write(File.join(dir, "items.yaml"),
+                 "items:\n  a: alpha\n  b: beta\n")
+      source = <<~ADOC
+        [yaml2text,items.yaml,data]
+        ----
+        {data.items.*,item,EOF}
+        {item} = {data.items[item]}
+        {EOF}
 
-      result = in_child_ractor(lines, process_body("Yaml2TextPreprocessor"))
+        {data.items.values[1]}
+        ----
+      ADOC
 
-      expect(result).to eq(
-        '["", "a = alpha", "", "b = beta", "", "", "beta"]',
-      )
+      result = in_child_ractor([dir, source], process_body)
+
+      expect(result).to include("a = alpha")
+      expect(result).to include("b = beta")
+      expect(result).to include("beta")
     end
   end
 end

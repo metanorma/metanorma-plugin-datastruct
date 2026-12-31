@@ -1,7 +1,6 @@
 require "spec_helper"
-require "metanorma/plugin/datastruct/data2_text_preprocessor"
 
-RSpec.describe Metanorma::Plugin::Datastruct::Data2TextPreprocessor do
+RSpec.describe Metanorma::Plugin::Datastruct::Model::Source do
   context "Multiple contexts" do
     let(:example_json_file) { "example.json" }
     let(:example_yaml_file) { "example2.yaml" }

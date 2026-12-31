@@ -1,6 +1,6 @@
 require "bundler/setup"
-require "asciidoctor"
 require "metanorma-plugin-datastruct"
+require "metanorma/plugin/datastruct/model/source"
 
 require "metanorma-standoc"
 require "rspec/matchers"
@@ -15,31 +15,6 @@ Canon::Config.configure do |config|
   config.xml.match.options = { comments: :ignore }
   config.xml.diff.algorithm = :semantic
   config.xml.diff.max_node_count = 50_000
-end
-
-# Standoc's converter registers lutaml's preprocessors which intercept the same
-# block names (yaml2text/json2text). This inserts datastruct's preprocessors
-# before standoc's group so datastruct handles the blocks first.
-RSpec.configure do |config|
-  config.around do |example|
-    original_groups = Asciidoctor::Extensions.groups.dup
-    begin
-      Asciidoctor::Extensions.register do
-        preprocessor Metanorma::Plugin::Datastruct::Data2TextPreprocessor
-        preprocessor Metanorma::Plugin::Datastruct::Json2TextPreprocessor
-        preprocessor Metanorma::Plugin::Datastruct::Yaml2TextPreprocessor
-      end
-      # Move datastruct's group to the front so it processes blocks before standoc
-      groups = Asciidoctor::Extensions.groups
-      ds_key = groups.keys.last
-      reordered = { ds_key => groups.delete(ds_key) }
-      groups.each { |k, v| reordered[k] = v }
-      Asciidoctor::Extensions.instance_variable_set(:@groups, reordered)
-      example.run
-    ensure
-      Asciidoctor::Extensions.instance_variable_set(:@groups, original_groups)
-    end
-  end
 end
 
 Dir[File.expand_path("./support/**/**/*.rb", __dir__)].sort.each do |f|
@@ -101,10 +76,37 @@ def xml_string_content(xml)
   strip_guid(Xml::C14n.format(Nokogiri::XML(xml).to_s))
 end
 
+# The plugin's model-front-end preprocessing runs before the host parses the
+# source: the plugin expands its structured-text directives into AsciiDoc and
+# the host's Asciidoctor input reader parses the result into semantic XML
+# (the released metanorma gem carries no datastruct extension).
 def metanorma_process(input)
-  Metanorma::Input::Asciidoc
-    .new
-    .process(input, "test.adoc", :standoc)
+  expanded = Metanorma::Plugin::Datastruct::Model::Source
+    .new(model_document)
+    .process(inline_includes(input))
+  Metanorma::Input::Asciidoc.new.process(expanded, "test.adoc", :standoc)
+end
+
+def model_document
+  dir = Dir.pwd
+  Metanorma::Plugin::Datastruct::Model::Document.new(
+    base_dir: dir, docfile: File.join(dir, "test.adoc"),
+  )
+end
+
+# The model front end's source builder resolves include:: directives and runs
+# the before_parse hook on each included file; inline them here so the
+# standalone expansion sees the same sources.
+def inline_includes(text, dir = Dir.pwd, seen = [])
+  text.each_line.map do |line|
+    match = /\Ainclude::([^\[]+)\[\]\s*\z/.match(line)
+    next line unless match
+
+    path = File.expand_path(match[1], dir)
+    next line if !File.file?(path) || seen.include?(path)
+
+    inline_includes(File.read(path), File.dirname(path), seen + [path])
+  end.join
 end
 
 def assets_path(path)

@@ -15,10 +15,9 @@ module Metanorma
       # lines into rendered AsciiDoc text.
       #
       # Pure line-oriented processing: it reads the document through the
-      # small interface Asciidoctor's document object and the model front
-      # end's {Model::Document} both provide (attributes, path_resolver,
-      # logger), so the legacy Asciidoctor extension and the Ceradoc
-      # before_parse hook run the same engine.
+      # small interface the model front end's {Model::Document} provides
+      # (attributes, path_resolver, logger), so the Ceradoc before_parse
+      # hook runs the engine with no Asciidoctor document.
       class StructuredText
         include Content
         include PathResolver
@@ -37,9 +36,8 @@ module Metanorma
           @document = document
         end
 
-        # +lines+: source lines without line endings (the form
-        # Asciidoctor::Reader#readlines yields). Returns the expanded lines,
-        # also without line endings.
+        # +lines+: source lines without line endings. Returns the expanded
+        # lines, also without line endings.
         def process(lines)
           input_lines = lines.to_enum
           result = []
