@@ -78,13 +78,14 @@ end
 
 # The plugin's model-front-end preprocessing runs before the host parses the
 # source: the plugin expands its structured-text directives into AsciiDoc and
-# the host's Asciidoctor input reader parses the result into semantic XML
+# the host's model input reader parses the result into semantic XML
 # (the released metanorma gem carries no datastruct extension).
 def metanorma_process(input)
   expanded = Metanorma::Plugin::Datastruct::Model::Source
     .new(model_document)
     .process(inline_includes(input))
-  Metanorma::Input::Asciidoc.new.process(expanded, "test.adoc", :standoc)
+  Metanorma::Input::Document.new
+    .process(expanded, "test.adoc", :standoc, type: :standoc)
 end
 
 def model_document
