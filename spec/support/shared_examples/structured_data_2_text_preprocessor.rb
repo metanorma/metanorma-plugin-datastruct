@@ -703,5 +703,252 @@ RSpec.shared_examples "structured data 2 text preprocessor" do
           .to(be_xml_equivalent_to(output))
       end
     end
+
+    context "Multiple contexts" do
+      let(:example_file2) { "example2.#{extension}" }
+
+      before do
+        File.open(example_file2, "w") do |n|
+          n.puts(transform_to_type(example_content2))
+        end
+      end
+
+      after do
+        FileUtils.rm_rf(example_file2)
+      end
+
+      let(:example_content) do
+        { "name" => "Lorem ipsum", "desc" => "dolor sit amet" }
+      end
+      let(:example_content2) do
+        { "name" => "spaghetti", "desc" => "wheat noodles of 9mm diameter" }
+      end
+      let(:input) do
+        <<~TEXT
+          = Document title
+          Author
+          :docfile: test.adoc
+          :nodoc:
+          :novalid:
+          :no-isobib:
+          :imagesdir: spec/assets
+
+          [#{extension}2text,item1=#{example_file},item2=#{example_file2}]
+          ----
+          == {item1.name}
+
+          {item1.desc}
+
+          == {item2.name}
+
+          {item2.desc}
+          ----
+        TEXT
+      end
+      let(:output) do
+        <<~TEXT
+          #{BLANK_HDR}
+          <sections>
+            <clause id="_" inline-header="false" obligation="normative">
+              <title id="_">Lorem ipsum</title>
+              <p id="_">dolor sit amet</p>
+            </clause>
+            <clause id="_" inline-header="false" obligation="normative">
+              <title id="_">spaghetti</title>
+              <p id="_">wheat noodles of 9mm diameter</p>
+            </clause>
+          </sections>
+          </metanorma>
+        TEXT
+      end
+
+      it "correctly renders input" do
+        expect(xml_string_content(metanorma_process(input)))
+          .to(be_xml_equivalent_to(output))
+      end
+    end
+
+    context "Multiple contexts with only one argument" do
+      let(:example_content) do
+        [{ "name" => "One", "show" => true },
+         { "name" => "Two", "show" => true },
+         { "name" => "Three", "show" => false }]
+      end
+      let(:input) do
+        <<~TEXT
+          = Document title
+          Author
+          :docfile: test.adoc
+          :nodoc:
+          :novalid:
+          :no-isobib:
+          :imagesdir: spec/assets
+
+          [#{extension}2text,my_context=#{example_file}]
+          ----
+          {% for item in my_context %}
+          {% if item.show %}
+          {{ item.name | upcase }}
+          {{ item.name | size }}
+          {% endif %}
+          {% endfor %}
+          ----
+        TEXT
+      end
+      let(:output) do
+        <<~TEXT
+          #{BLANK_HDR}
+          <sections>
+            <p id="_">ONE 3</p>
+            <p id="_">TWO 3</p>
+          </sections>
+          </metanorma>
+        TEXT
+      end
+
+      it "renders liquid markup" do
+        expect(xml_string_content(metanorma_process(input)))
+          .to(be_xml_equivalent_to(output))
+      end
+    end
+
+    context "when sources are anchored source blocks" do
+      let(:example_content) { { "a" => "b" } }
+
+      before do
+        File.open("main.adoc", "w") do |n|
+          n.puts(file_content)
+        end
+        File.open("file1.adoc", "w") do |n|
+          n.puts(included_file1_content)
+        end
+        File.open("file2.adoc", "w") do |n|
+          n.puts(included_file2_content)
+        end
+      end
+
+      after do
+        FileUtils.rm_rf("main.adoc")
+        FileUtils.rm_rf("file1.adoc")
+        FileUtils.rm_rf("file2.adoc")
+      end
+
+      let(:abc_content) { transform_to_type(%w[lorem ipsum dolor]) }
+      let(:def_content) { transform_to_type({ "a" => "b" }) }
+
+      let(:file_content) do
+        <<~CONTENT
+          = Document title
+          Author
+          :docfile: test.adoc
+          :nodoc:
+          :novalid:
+          :no-isobib:
+          :imagesdir: spec/assets
+
+          include::file1.adoc[]
+          include::file2.adoc[]
+        CONTENT
+      end
+
+      let(:included_file1_content) do
+        <<~CONTENT
+          [[abc]]
+          ----
+          #{abc_content}
+          ----
+
+          [source#def,json]
+          ----
+          #{def_content}
+          ----
+        CONTENT
+      end
+
+      let(:included_file2_content) do
+        <<~CONTENT
+          [#{extension}2text,#abc,data]
+          ----
+          The length of the array is {data.size}.
+          ----
+
+          [#{extension}2text,#def,data]
+          ----
+          a: {data.a}
+          ----
+        CONTENT
+      end
+
+      let(:expected_output) do
+        <<~XML
+          #{BLANK_HDR}
+            <sections>
+              <sourcecode id="_" anchor="abc"><body>#{abc_content.chomp}</body></sourcecode>
+              <sourcecode id="_" anchor="def" lang="json"><body>#{def_content.chomp}</body></sourcecode>
+              <p id="_">The length of the array is 3.</p>
+              <p id="_">a: b</p>
+            </sections>
+          </metanorma>
+        XML
+      end
+
+      it "renders data from the anchored source blocks" do
+        file_content = File.read("main.adoc")
+        actual_output = xml_string_content(metanorma_process(file_content))
+
+        expect(actual_output).to(be_xml_equivalent_to(expected_output))
+      end
+    end
+
+    context "load_file filter" do
+      let(:example_content) do
+        { "paths" => ["nested_load.#{extension}"] }
+      end
+      let(:nested_file) { "nested_load.#{extension}" }
+      let(:nested_content) do
+        { "shape" => "circle", "color" => "red" }
+      end
+      let(:input) do
+        <<~TEXT
+          = Document title
+          Author
+          :docfile: test.adoc
+          :nodoc:
+          :novalid:
+          :no-isobib:
+          :imagesdir: spec/assets
+
+          [#{extension}2text,#{example_file},my_context]
+          ----
+          {% assign data = my_context.paths[0] | load_file %}
+          {{ data.shape }} has color {{ data.color }}.
+          ----
+        TEXT
+      end
+      let(:output) do
+        <<~TEXT
+          #{BLANK_HDR}
+          <sections>
+            <p id="_">circle has color red.</p>
+          </sections>
+          </metanorma>
+        TEXT
+      end
+
+      before do
+        File.open(nested_file, "w") do |n|
+          n.puts(transform_to_type(nested_content))
+        end
+      end
+
+      after do
+        FileUtils.rm_rf(nested_file)
+      end
+
+      it "renders data loaded by the filter" do
+        expect(xml_string_content(metanorma_process(input)))
+          .to(be_xml_equivalent_to(output))
+      end
+    end
   end
 end

@@ -1,10 +1,16 @@
 require "spec_helper"
-require "metanorma/plugin/datastruct/yaml2_text_preprocessor"
 require "metanorma/plugin/datastruct/source_extractor"
 
 RSpec.describe Metanorma::Plugin::Datastruct::SourceExtractor do
+  def model_document
+    dir = Dir.pwd
+    Metanorma::Plugin::Datastruct::Model::Document.new(
+      base_dir: dir, docfile: File.join(dir, "test.adoc"),
+    )
+  end
+
   describe ".extract" do
-    let(:document) { Asciidoctor::Document.new }
+    let(:document) { model_document }
 
     context "when anchor of type [[anchor_name]] is present" do
       context "when anchor is in the same file" do
@@ -86,7 +92,7 @@ RSpec.describe Metanorma::Plugin::Datastruct::SourceExtractor do
     end
 
     context "when multiple anchor formats are present" do
-      let(:document) { Asciidoctor::Document.new }
+      let(:document) { model_document }
 
       anchors = {
         "[[anchor_name]]" => "anchor_name",
@@ -113,7 +119,7 @@ RSpec.describe Metanorma::Plugin::Datastruct::SourceExtractor do
     end
 
     context "when section delimiters are mismatched" do
-      let(:document) { Asciidoctor::Document.new }
+      let(:document) { model_document }
       let(:input_lines) do
         <<~SECTION.split("\n")
           [[section1]]
